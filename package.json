@@ -1,0 +1,9 @@
+{
+  "name": "drumtune",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node pitch.test.js && node metronome.test.js && node views.test.js && node kit.test.js && node strings.test.js",
+    "start": "npx serve ."
+  }
+}

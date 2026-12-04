@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F3F6F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#13201C" media="(prefers-color-scheme: dark)">
+<title>Drum Tuner</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+  /* Colour means tuning state only: mint = in tune, sky = too low, coral = too high.
+     Everything else is ink on paper. Dark follows the phone (handy in dim rehearsal rooms). */
+  :root {
+    color-scheme: light dark;
+    --paper: #F3F6F5; --surface: #FFFFFF; --track: #E3E9E7;
+    --ink: #17201E; --muted: #63716C; --on-status: #FFFFFF;
+    --ok: #0B8F64; --low: #2A73C9; --high: #D9452F;
+    --body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --display: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --r: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #13201C; --surface: #1B2A25; --track: #26372F;
+      --ink: #E9F1EE; --muted: #8FA29B; --on-status: #10201A;
+      --ok: #3DDC97; --low: #6AAEFF; --high: #FF7A66;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.45 var(--body); accent-color: var(--ink); -webkit-tap-highlight-color: transparent; }
+  main { max-width: 460px; margin: auto; padding: 20px 20px calc(96px + env(safe-area-inset-bottom)); }
+  [hidden] { display: none !important; }
+  section { display: grid; gap: 16px; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* Controls */
+  label { display: grid; gap: 6px; font-size: .875rem; color: var(--muted); }
+  select, input[type=number] {
+    font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface);
+    border: 0; border-radius: var(--r); padding: 12px 14px; width: 100%; min-height: 48px;
+  }
+  button {
+    font: inherit; font-weight: 600; color: var(--ink); background: var(--track);
+    border: 0; border-radius: var(--r); padding: 12px 16px; min-height: 48px; cursor: pointer;
+  }
+  .primary, #start { background: var(--ink); color: var(--paper); border-radius: 999px; }
+  .ghost { background: transparent; color: var(--muted); }
+  .row { display: flex; gap: 10px; align-items: end; }
+  .row > label { flex: 1; }
+  .row > label.narrow { flex: 0 0 92px; }
+  small, .note { font-size: .875rem; color: var(--muted); }
+
+  /* Segmented controls */
+  .segs { display: flex; gap: 10px; flex-wrap: wrap; }
+  fieldset { flex: 1; min-width: 150px; display: flex; gap: 2px; margin: 0; padding: 3px; border: 0; border-radius: var(--r); background: var(--track); }
+  fieldset label { flex: 1; display: block; text-align: center; padding: 9px 4px; border-radius: 11px; color: var(--muted); font-size: .9375rem; font-weight: 600; cursor: pointer; }
+  fieldset input { position: absolute; opacity: 0; pointer-events: none; }
+  fieldset label:has(input:checked) { background: var(--surface); color: var(--ink); }
+  fieldset label:has(input:focus-visible) { outline: 2px solid var(--ink); }
+
+  /* Status colours */
+  .ok { --status: var(--ok); } .low { --status: var(--low); } .high { --status: var(--high); }
+
+  /* Drum face */
+  .drumWrap { position: relative; width: 100%; max-width: 280px; margin: 4px auto 0; }
+  .drum { width: 100%; display: block; overflow: visible; }
+  .drum .rim { fill: var(--track); }
+  .drum .head { fill: var(--surface); }
+  .drum text { text-anchor: middle; dominant-baseline: central; font-family: var(--display); font-variant-numeric: tabular-nums; pointer-events: none; }
+  .lug { cursor: pointer; }
+  .lug circle:first-child { fill: var(--paper); stroke: var(--muted); stroke-width: 1.5; }
+  .lug .num { fill: var(--ink); font-size: 13px; font-weight: 700; }
+  .lug .val { fill: var(--muted); font-size: 12px; font-weight: 600; }
+  .lug.read circle:first-child { fill: var(--track); stroke: none; }
+  .lug.ok circle:first-child, .lug.low circle:first-child, .lug.high circle:first-child { fill: var(--status); stroke: none; }
+  .lug.ok .num, .lug.low .num, .lug.high .num { fill: var(--on-status); }
+  .lug.sel circle:first-child { stroke: var(--ink); stroke-width: 3.5; }
+  .lug .spot { fill: var(--ink); }
+  .lug:focus { outline: none; }
+  .lug:focus-visible circle:first-child { stroke: var(--ink); stroke-width: 3.5; stroke-dasharray: 4 3; }
+  #rippleLayer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .ripple { fill: none; stroke: var(--ink); stroke-width: 2; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; animation: ripple 1s cubic-bezier(.2,.7,.3,1) both; }
+  @keyframes ripple { from { transform: scale(1); opacity: calc(var(--strength, .8) * .6); } to { transform: scale(22); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .gauge .needle { transition: none !important; } }
+
+  /* Readout + gauge */
+  .tuner, .readout { text-align: center; }
+  .advice { font: 650 1.25rem/1.3 var(--display); min-height: 1.3em; color: var(--status, var(--muted)); }
+  .gauge { width: 100%; max-width: 300px; display: block; margin: 4px auto 0; }
+  .gauge .zone { fill: none; stroke: var(--track); stroke-width: 10; stroke-linecap: butt; }
+  .gauge .zone.ok { stroke: var(--ok); }
+  .gauge .tick { stroke: var(--muted); stroke-width: 1.5; }
+  .gauge .tickval { fill: var(--muted); font-size: 11px; text-anchor: middle; dominant-baseline: central; font-family: var(--body); }
+  .gauge .needle { stroke: var(--status, var(--ink)); stroke-width: 3.5; stroke-linecap: round; transition: all .2s; }
+  .gauge .hub { fill: var(--status, var(--ink)); }
+  .reading { margin-top: -10px; font: 600 1rem var(--display); color: var(--muted); }
+  #hz, #strNote { font: 700 3.5rem/1.05 var(--display); color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  #diff, #strDetail { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #hint, #strHint { min-height: 1.4em; font-size: .9375rem; color: var(--muted); }
+  meter { width: 100%; height: 4px; appearance: none; border: 0; border-radius: 2px; background: var(--track); }
+  meter::-webkit-meter-bar { background: var(--track); border: 0; border-radius: 2px; height: 4px; }
+  meter::-webkit-meter-optimum-value { background: var(--ink); border-radius: 2px; }
+  meter::-moz-meter-bar { background: var(--ink); border-radius: 2px; }
+  #spread { text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  /* Kit */
+  .kit summary { cursor: pointer; list-style: none; padding: 12px 0; font-weight: 600; }
+  .kit summary::-webkit-details-marker { display: none; }
+  .kit summary::after { content: " +"; color: var(--muted); }
+  .kit[open] summary::after { content: " −"; }
+  .kit p { margin: 0 0 12px; }
+  #kitList { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .chip { min-height: 40px; padding: 8px 14px; border-radius: 999px; background: var(--surface); font-size: .9375rem; }
+
+  /* Strings */
+  #stringBtns { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+  .strBtn { width: 50px; height: 50px; padding: 0; border-radius: 50%; background: var(--surface); font-family: var(--display); box-shadow: inset 0 0 0 2px transparent; }
+  .strBtn.active { box-shadow: inset 0 0 0 2px var(--ink); }
+  .strBtn[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+  #strMode { text-align: center; }
+  #strings.stale .tuner { opacity: .4; transition: opacity .3s; }
+
+  /* Metronome */
+  #bpmValue { font: 700 5.5rem/1 var(--display); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .readout .unit { display: block; color: var(--muted); font-weight: 600; margin-top: 4px; }
+  .tempo { align-items: center; }
+  .tempo button { width: 48px; padding: 0; border-radius: 50%; font-size: 1.4rem; background: var(--surface); }
+  #bpm { flex: 1; }
+  #dots { display: flex; gap: 12px; justify-content: center; align-items: center; min-height: 28px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--track); transition: background .05s; }
+  .dot.accent { width: 22px; height: 22px; }
+  .dot.on { background: var(--ink); }
+
+  /* Bottom tab bar, where the thumb is */
+  nav {
+    position: fixed; inset: auto 0 0; display: flex; justify-content: center; gap: 4px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--paper) 88%, transparent); backdrop-filter: blur(12px);
+  }
+  nav button { flex: 0 1 140px; background: transparent; color: var(--muted); border-radius: 999px; }
+  nav button[aria-selected=true] { background: var(--ink); color: var(--paper); }
+</style>
+</head>
+<body>
+<main>
+  <nav role="tablist">
+    <button role="tab" id="tabTuner" aria-selected="true" aria-controls="tuner">Drums</button>
+    <button role="tab" id="tabStrings" aria-selected="false" aria-controls="strings">Strings</button>
+    <button role="tab" id="tabMetronome" aria-selected="false" aria-controls="metronome">Metronome</button>
+  </nav>
+
+  <section id="tuner" role="tabpanel" aria-labelledby="tabTuner">
+    <div class="row">
+      <label>Drum <select id="drum"></select></label>
+      <label class="narrow">Lugs <input id="lugCount" type="number" min="3" max="16" inputmode="numeric"></label>
+    </div>
+    <div class="segs">
+      <fieldset aria-label="Head">
+        <label><input type="radio" name="head" value="batter" checked>Batter</label>
+        <label><input type="radio" name="head" value="resonant">Resonant</label>
+      </fieldset>
+      <fieldset aria-label="Tuning" id="levelSet">
+        <label><input type="radio" name="level" value="low">Low</label>
+        <label><input type="radio" name="level" value="mid" checked>Mid</label>
+        <label><input type="radio" name="level" value="high">High</label>
+      </fieldset>
+    </div>
+    <div class="row">
+      <label>Target for this head (Hz) <input id="target" type="number" min="20" max="1000" step="0.5" inputmode="decimal"></label>
+      <button id="resetTarget" hidden>Use preset</button>
+      <button id="useReading" hidden>Use reading</button>
+    </div>
+    <button id="start" class="micStart">Start microphone</button>
+
+    <div class="drumWrap">
+      <div id="drumFace"></div>
+      <svg id="rippleLayer" viewBox="0 0 300 300" aria-hidden="true">
+        <defs><clipPath id="headClip"><circle cx="150" cy="150" r="112"/></clipPath></defs>
+        <g id="ripples" clip-path="url(#headClip)"></g>
+      </svg>
+    </div>
+    <div class="tuner" aria-live="polite">
+      <div id="advice" class="advice none"></div>
+      <div id="gauge"></div>
+      <div class="reading"><span id="hz">—</span> Hz</div>
+      <div id="diff"></div>
+      <div id="hint">Start the microphone, select a lug and tap 2–3 cm in from it.</div>
+    </div>
+    <meter id="meter" min="0" max="1" value="0" aria-label="Input level"></meter>
+    <div id="spread"></div>
+    <button id="clear" class="ghost">Clear readings</button>
+
+    <details class="kit">
+      <summary id="kitSummary">My kit</summary>
+      <p class="note">Add the drums you own, the same size more than once if you need. Only these show in the Drum list.</p>
+      <div id="kitList"></div>
+      <select id="kitAdd" aria-label="Add a drum to the kit"></select>
+    </details>
+    <small>Tap lightly, one lug at a time, in a quiet room. Mute the other head with a towel or your hand.</small>
+  </section>
+
+  <section id="strings" role="tabpanel" aria-labelledby="tabStrings" hidden>
+    <label>Instrument <select id="instrument"></select></label>
+    <div id="stringBtns" role="group" aria-label="Strings"></div>
+    <small id="strMode"></small>
+    <button class="micStart primary">Start microphone</button>
+    <div class="tuner">
+      <div id="strAdvice" class="advice none" aria-live="polite"></div>
+      <div id="strGauge"></div>
+      <div class="reading"><span id="strNote">—</span></div>
+      <div id="strDetail"></div>
+      <div id="strHint">Start the microphone, then play one string at a time.</div>
+    </div>
+  </section>
+
+  <section id="metronome" role="tabpanel" aria-labelledby="tabMetronome" hidden>
+    <div class="readout"><span id="bpmValue">120</span><span class="unit">BPM</span></div>
+    <div class="row tempo">
+      <button id="bpmDown" aria-label="Slower">−</button>
+      <input id="bpm" type="range" min="30" max="300" value="120" aria-label="Tempo in BPM">
+      <button id="bpmUp" aria-label="Faster">+</button>
+    </div>
+    <div id="dots" aria-hidden="true"></div>
+    <label>Beats per bar
+      <select id="beatsPerBar"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select>
+    </label>
+    <button id="metroToggle" class="primary">Start</button>
+    <small>Keep the screen on: phones pause web audio when locked.</small>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
